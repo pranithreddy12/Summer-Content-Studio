@@ -350,7 +350,7 @@ def planner_tick(db, now: datetime, state: dict, drafts: dict | None = None) -> 
     settings = get_settings()
     out = {"planned": 0, "filled": 0}
     rules = db.execute(select(PostingRule).where(PostingRule.is_active == True).order_by(PostingRule.id)).scalars().all()  # noqa: E712
-    for rule in rules:
+    for rule in sorted(rules, key=lambda r: r.platform != "instagram"):  # Instagram first: its bundle covers TikTok/Fanvue
         local = now.astimezone(ZoneInfo(rule.timezone))
         today = local.date().isoformat()
         if not settings.platform_enabled(rule.platform) or local.hour < settings.PLANNER_RUN_HOUR or state.get(str(rule.id)) == today:

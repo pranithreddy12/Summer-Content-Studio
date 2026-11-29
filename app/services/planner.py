@@ -285,6 +285,44 @@ def approve_stale_drafts(db: Session, now: datetime, limit: int = 20) -> int:
     return sum(_approve_now(db, p, settings, f"no answer in {hours} h") for p in rows if settings.platform_enabled(p.platform))
 
 
+def _nothing_for_tomorrow(db: Session, rule, now: datetime) -> bool:
+    """True when this platform has no post planned for tomorrow (rule tz) AND no unplanned draft/approved post waiting.
+    A waiting draft counts: it will get a slot when approved, so a second one would only pile up."""
+    tomorrow = (now.astimezone(ZoneInfo(rule.timezone)) + timedelta(days=1)).date()
+    if _occupied_per_day(db, rule, [tomorrow])[tomorrow]:
+        return False
+    waiting = db.execute(select(ContentPost.id).where(
+        ContentPost.model_profile_id == rule.model_profile_id, ContentPost.platform == rule.platform,
+        ContentPost.status.in_([PostStatus.draft.value, PostStatus.approved.value]),
+        ContentPost.planned_publish_at.is_(None)).limit(1)).first()
+    return waiting is None
+
+
+def _write_draft(db: Session, rule, client, settings, into: list) -> bool:
+    """One automatic draft for the rule's platform (best effort; False when it failed)."""
+    from app.models import Platform
+    from app.schemas import RandomDraftRequest
+    from app.services.random_draft import _notify_new_drafts, generate_random_drafts
+
+    ig = rule.platform == "instagram"
+    try:
+        out = generate_random_drafts(db, RandomDraftRequest(
+            platform=Platform(rule.platform), campaign="auto", count=1, profile_id=rule.model_profile_id,
+            media_type="video" if rule.platform == "tiktok" else (
+                None if settings.AUTO_DRAFT_MEDIA == "any" else settings.AUTO_DRAFT_MEDIA),
+            include_used=settings.AUTO_DRAFT_INCLUDE_USED,
+            both_platforms=settings.AUTO_DRAFT_BOTH_PLATFORMS and ig,
+        ), client, announce=False, fanvue_twin=settings.AUTO_DRAFT_FANVUE_TWIN and ig,
+            bundle=settings.AUTO_DRAFT_ALL_PLATFORMS and ig)
+        into.extend(out["posts"])
+        if settings.NOTIFY_NEW_DRAFTS:  # fully automatic platforms get the 'auto-approved' note instead
+            _notify_new_drafts(db, [p for p in out["posts"] if not settings.auto_approve(p.platform)])
+        return True
+    except Exception as e:  # best-effort, never blocks the plan
+        logger.warning("planner draft failed: %s", e)
+        return False
+
+
 def plan_week(db: Session, rule, now: datetime, rng: random.Random | None = None,
               start_day: date | None = None, client=None, days: int = 7) -> PlanResult:
     """Plan `days` days (1-7, default 7) from `start_day` (default tomorrow) for one (profile, platform) rule.
@@ -370,26 +408,16 @@ def plan_week(db: Session, rule, now: datetime, rng: random.Random | None = None
         from app.services.random_draft import _notify_new_drafts, generate_random_drafts
 
         remaining_cap = settings.PLANNER_MAX_TOPUP_PER_DAY
-        platform_enum = Platform(rule.platform)
         while remaining_cap > 0 and result.unfilled:
             result.unfilled.pop(0)
-            try:
-                out = generate_random_drafts(db, RandomDraftRequest(
-                    platform=platform_enum, campaign="auto", count=1,
-                    profile_id=rule.model_profile_id,
-                    media_type="video" if rule.platform == "tiktok" else (
-                        None if settings.AUTO_DRAFT_MEDIA == "any" else settings.AUTO_DRAFT_MEDIA),
-                    include_used=settings.AUTO_DRAFT_INCLUDE_USED,
-                    both_platforms=settings.AUTO_DRAFT_BOTH_PLATFORMS and rule.platform == "instagram",
-                ), client, announce=False, fanvue_twin=settings.AUTO_DRAFT_FANVUE_TWIN and rule.platform == "instagram",
-                    bundle=settings.AUTO_DRAFT_ALL_PLATFORMS and rule.platform == "instagram")
-                result.topup_drafts.extend(out["posts"])
-                if settings.NOTIFY_NEW_DRAFTS:  # fully automatic platforms get the 'auto-approved' note instead
-                    _notify_new_drafts(db, [p for p in out["posts"] if not settings.auto_approve(p.platform)])
-                remaining_cap -= 1
-            except Exception as e:  # top-up is best-effort, never blocks the plan
-                logger.warning("planner top-up failed: %s", e)
+            if not _write_draft(db, rule, client, settings, result.topup_drafts):
                 break
+            remaining_cap -= 1
+
+    # ---- Tomorrow check, per platform: nothing planned for tomorrow and no draft waiting -> one draft
+    if rule.auto_topup and client is not None and settings.PLANNER_MAX_TOPUP_PER_DAY > 0 and not result.topup_drafts \
+            and _nothing_for_tomorrow(db, rule, now):
+        _write_draft(db, rule, client, settings, result.topup_drafts)
 
     _auto_approve(db, result.topup_drafts, settings)
 

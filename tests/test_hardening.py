@@ -160,6 +160,25 @@ def test_planner_never_approves_and_topup_creates_drafts_only(app, client, hallo
     assert len(result.topup_drafts) == len(created) <= get_settings().PLANNER_MAX_TOPUP_PER_DAY
 
 
+def test_tomorrow_check_is_per_platform_and_counts_waiting_drafts(app, client, fake_claude):
+    from datetime import datetime, timezone
+    from app.models import ContentPost, PostingRule
+    from app.services.planner import plan_week
+
+    d = db()
+    rules = {p: PostingRule(model_profile_id=1, platform=p, posts_per_week=7, min_per_day=1, max_per_day=1,
+                            window_start="08:00", window_end="21:00", min_gap_minutes=180, timezone="Europe/London",
+                            is_active=True, auto_topup=True) for p in ("instagram", "tiktok")}
+    d.add_all(rules.values())
+    d.commit()
+    now = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
+    client.post("/api/v1/posts", json={"profile_id": 1, "platform": "instagram", "content_type": "feed_post",
+                                       "campaign": "lifestyle", "caption": "waiting draft"})  # Instagram already has one waiting
+    from app.services import planner
+    assert planner._nothing_for_tomorrow(db(), db().get(PostingRule, rules["instagram"].id), now) is False
+    assert planner._nothing_for_tomorrow(db(), db().get(PostingRule, rules["tiktok"].id), now) is True  # TikTok judged on its own
+
+
 # ---- no secret anywhere: responses, logs, database, push bodies -------------------
 
 def test_no_secret_value_leaks_through_any_channel(phase2, client, app, monkeypatch):
