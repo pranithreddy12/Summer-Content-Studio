@@ -1,5 +1,6 @@
 """Application configuration using pydantic-settings."""
 
+import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -340,10 +341,20 @@ def _studio_overrides() -> dict:
     try:
         from sqlalchemy import text
 
-        from app.settings_spec import decode
+        from app.settings_spec import SECRET_KEYS, decode
 
         with engine.connect() as conn:
-            value = decode(conn.execute(text("SELECT key, value FROM app_settings")).all())
+            rows = conn.execute(text("SELECT key, value FROM app_settings")).all()
+        value = decode(rows)
+        for key, stored in rows:  # API keys saved on the Settings page: Fernet-encrypted with TOKEN_ENCRYPTION_KEY
+            if key in SECRET_KEYS:
+                try:
+                    from cryptography.fernet import Fernet
+
+                    fernet = Fernet(_env_settings().TOKEN_ENCRYPTION_KEY.get_secret_value().encode())
+                    value[key] = SecretStr(fernet.decrypt(json.loads(stored).encode()).decode())
+                except Exception:  # no / wrong encryption key: fall back to the .env key
+                    pass
     except Exception:  # table missing (migrations not run yet) or database unreachable
         value = {}
     c.update(engine=engine, at=time.monotonic(), value=value)

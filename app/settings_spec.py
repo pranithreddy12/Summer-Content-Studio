@@ -75,7 +75,9 @@ FIELDS = [
      "min": 0, "max": 100, "help": "0 = no limit. Extra due posts wait until the next day."},
     {"key": "NOTIFY_PROVIDER", "group": "Notifications", "label": "Push channel", "kind": "choice",
      "choices": [("none", "None"), ("telegram", "Telegram"), ("ntfy", "ntfy"), ("pushover", "Pushover")],
-     "help": "The bot token / chat id / topic stay in .env."},
+     "help": "For Telegram, paste the bot token under API keys and the chat id below. ntfy / Pushover details stay in .env."},
+    {"key": "TELEGRAM_CHAT_ID", "group": "Notifications", "label": "Telegram chat id", "kind": "text", "max_len": 64,
+     "help": "The chat the studio writes to and accepts Approve taps from. A number such as 123456789 (a group starts with -100). Empty = none."},
     {"key": "NOTIFY_NEW_DRAFTS", "group": "Notifications", "label": "Tell me about every new draft", "kind": "bool",
      "help": "One message per draft, with an Approve button on Telegram. For fully automatic platforms it says the post was auto-approved."},
     {"key": "NOTIFY_PUBLISHED", "group": "Notifications", "label": "Tell me when a post goes live", "kind": "bool",
@@ -93,6 +95,18 @@ FIELDS = [
 ]
 BY_KEY = {f["key"]: f for f in FIELDS}
 
+# The AI keys can be pasted on the Settings page. Stored encrypted (TOKEN_ENCRYPTION_KEY), never shown again.
+# Platform secrets (Instagram, TikTok, Fanvue, Telegram) stay in .env.
+SECRETS = [
+    {"key": "ANTHROPIC_API_KEY", "label": "Claude (Anthropic) API key", "min_len": 20,
+     "help": "From console.anthropic.com, API keys. Needs credit on the account; a Claude.ai subscription does not include it."},
+    {"key": "TELEGRAM_BOT_TOKEN", "label": "Telegram bot token", "min_len": 20,
+     "help": "From @BotFather when you create the bot (looks like 123456:ABC...)."},
+    {"key": "MISTRAL_API_KEY", "label": "Mistral API key", "min_len": 20,
+     "help": "From console.mistral.ai, API keys. The back-up when Claude is not set or fails."},
+]
+SECRET_KEYS = {s["key"] for s in SECRETS}
+
 
 def parse(field: dict, raw) -> object:
     """Form text (or a list for 'multi') -> the typed value. Raises ValueError with a message for the user."""
@@ -106,6 +120,11 @@ def parse(field: dict, raw) -> object:
             raise ValueError(f"{label}: enter a whole number.") from None
         if not field["min"] <= value <= field["max"]:
             raise ValueError(f"{label}: must be between {field['min']} and {field['max']}.")
+        return value
+    if kind == "text":
+        value = str(raw).strip()
+        if len(value) > field["max_len"] or any(c.isspace() for c in value):
+            raise ValueError(f"{label}: no spaces, at most {field['max_len']} characters.")
         return value
     allowed = [c[0] for c in field["choices"]]
     if kind == "multi":

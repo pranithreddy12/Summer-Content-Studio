@@ -151,7 +151,6 @@ async def overview(
         .order_by(ContentPost.planned_publish_at.is_(None), ContentPost.planned_publish_at, ContentPost.id)
         .limit(6)
     ).scalars().all()
-
     upcoming = db.execute(
         select(ContentPost)
         .options(joinedload(ContentPost.asset), joinedload(ContentPost.profile))
@@ -1384,6 +1383,7 @@ async def settings_page(request: Request, db: Session = Depends(get_db)):
     fields = svc.rows(db)
     groups = [(name, list(items)) for name, items in groupby(fields, key=lambda f: f["group"])]
     return _template_response("settings.html", {"request": request, "groups": groups, "changes": svc.changes(db),
+                                                "secrets": svc.secret_rows(db),
                                                 "flash": get_flash(request)})
 
 
@@ -1401,6 +1401,36 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     except AppError as e:
         return redirect_with_flash("/settings", e.message, "error")
     return redirect_with_flash("/settings", f"Saved. {changed} setting{'s' if changed != 1 else ''} changed." if changed else "Nothing changed.")
+
+
+@router.post("/settings/keys")
+async def settings_keys_save(request: Request, db: Session = Depends(get_db)):
+    """Paste API keys. A blank box leaves that key as it is."""
+    from app.services import AppError
+    from app.services import app_settings as svc
+    from app.settings_spec import SECRETS
+
+    form, saved = await request.form(), []
+    try:
+        for s in SECRETS:
+            if (form.get(s["key"]) or "").strip():
+                svc.save_secret(db, s["key"], form[s["key"]])
+                saved.append(s["label"])
+    except AppError as e:
+        return redirect_with_flash("/settings", e.message, "error")
+    return redirect_with_flash("/settings", "Saved: " + ", ".join(saved) + "." if saved else "No key was entered.")
+
+
+@router.post("/settings/keys/remove")
+async def settings_keys_remove(request: Request, db: Session = Depends(get_db)):
+    from app.services import AppError
+    from app.services import app_settings as svc
+
+    try:
+        svc.clear_secret(db, (await request.form()).get("key") or "")
+    except AppError as e:
+        return redirect_with_flash("/settings", e.message, "error")
+    return redirect_with_flash("/settings", "Key removed. The server (.env) key applies again, if there is one.")
 
 
 @router.post("/settings/pause")

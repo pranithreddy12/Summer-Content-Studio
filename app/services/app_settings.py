@@ -13,7 +13,7 @@ from app.config import _env_settings, clear_settings_cache, get_settings
 from app.db import utcnow
 from app.models import AppSetting, SettingChange
 from app.services import AppError
-from app.settings_spec import BY_KEY, FIELDS, parse
+from app.settings_spec import BY_KEY, FIELDS, SECRET_KEYS, SECRETS, parse
 
 PAUSED_FROM = "PAUSED_FROM"  # not a setting: remembers the mode to go back to after 'Pause posting'
 
@@ -95,12 +95,62 @@ def reset(db: Session, key: str | None = None) -> None:
         raise AppError("validation_error", "Unknown setting.", status=422)
     base = _env_settings()
     for row in db.execute(select(AppSetting)).scalars().all():
+        if row.key in SECRET_KEYS:  # keys are removed one at a time, never by 'Reset everything'
+            continue
         if key is None or row.key == key:
             if row.key in BY_KEY:
                 _log(db, row.key, row.value, f"{getattr(base, row.key)} (server value)")
             db.delete(row)
     db.commit()
     clear_settings_cache()
+
+
+def secret_rows(db: Session) -> list[dict]:
+    """The API keys with where each comes from, and its last 4 characters. The value itself is never returned."""
+    saved = {r.key for r in db.execute(select(AppSetting)).scalars()}
+    live, base = get_settings(), _env_settings()
+    out = []
+    for s in SECRETS:
+        cur = getattr(live, s["key"])
+        plain = cur.get_secret_value() if cur else ""
+        out.append({**s, "set": bool(plain), "tail": plain[-4:],
+                    "source": "studio" if s["key"] in saved and getattr(base, s["key"]) != cur else ".env"})
+    return out
+
+
+def save_secret(db: Session, key: str, value: str) -> None:
+    from app.services.accounts import encrypt
+
+    spec = next((s for s in SECRETS if s["key"] == key), None)
+    value = (value or "").strip()
+    if spec is None:
+        raise AppError("validation_error", "Unknown key.", status=422)
+    if len(value) < spec["min_len"] or any(c.isspace() for c in value):
+        raise AppError("validation_error", f"{spec['label']}: that does not look like a key (paste it exactly, no spaces).", status=422)
+    token = encrypt(value)  # 503 if TOKEN_ENCRYPTION_KEY is missing: never store a key in plain text
+    row = db.get(AppSetting, key)
+    if row is None:
+        db.add(AppSetting(key=key, value=json.dumps(token)))
+    else:
+        row.value, row.updated_at = json.dumps(token), utcnow()
+    _log_secret(db, key, f"saved, ends ...{value[-4:]}")
+    db.commit()
+    clear_settings_cache()
+
+
+def clear_secret(db: Session, key: str) -> None:
+    if key not in SECRET_KEYS:
+        raise AppError("validation_error", "Unknown key.", status=422)
+    row = db.get(AppSetting, key)
+    if row is not None:
+        db.delete(row)
+        _log_secret(db, key, "removed (the server value applies)")
+        db.commit()
+    clear_settings_cache()
+
+
+def _log_secret(db: Session, key: str, what: str) -> None:
+    db.add(SettingChange(key=key, old="", new=what))
 
 
 def pause(db: Session) -> None:

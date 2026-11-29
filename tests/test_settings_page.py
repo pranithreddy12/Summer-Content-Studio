@@ -283,3 +283,46 @@ def test_automatic_drafts_follow_the_media_options(client, monkeypatch):
     assert ig.media_type.value == "image" and ig.include_used and ig.both_platforms
     tt = top_up("tiktok")
     assert tt.media_type.value == "video" and tt.include_used and not tt.both_platforms           # TikTok: video only, no twin of a twin
+
+
+# ------------------------------------------------------------ API keys
+
+def test_api_key_saved_encrypted_used_and_never_shown(env, client):
+    from cryptography.fernet import Fernet
+    env(TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode())
+    new = "sk-ant-api03-NEWKEY-abcdefghijklmnop1234"
+    assert "ends ...1234" not in client.get("/settings").text
+    r = client.post("/settings/keys", data={"ANTHROPIC_API_KEY": new}, follow_redirects=False)
+    assert r.status_code == 303
+    assert get_settings().ANTHROPIC_API_KEY.get_secret_value() == new                 # the app uses it
+    page = client.get("/settings").text
+    assert "ends ...1234" in page and "saved here" in page and new not in page          # only the last 4 shown
+    stored = db().get(AppSetting, "ANTHROPIC_API_KEY").value
+    assert new not in stored                                                            # encrypted at rest
+    assert all(new not in (c.old + c.new) for c in app_settings.changes(db()))          # and not in the history
+    client.post("/settings/reset", follow_redirects=False)                              # 'Reset everything' keeps keys
+    assert get_settings().ANTHROPIC_API_KEY.get_secret_value() == new
+    client.post("/settings/keys/remove", data={"key": "ANTHROPIC_API_KEY"}, follow_redirects=False)
+    assert get_settings().ANTHROPIC_API_KEY.get_secret_value() != new                   # back to the .env key
+
+
+def test_api_key_refused_without_encryption_key_or_when_malformed(env, client):
+    r = client.post("/settings/keys", data={"MISTRAL_API_KEY": "short"}, follow_redirects=True)
+    assert "does not look like a key" in r.text
+    from cryptography.fernet import Fernet
+    env(TOKEN_ENCRYPTION_KEY="")                                                         # no encryption key: never plain text
+    with pytest.raises(AppError):
+        app_settings.save_secret(db(), "MISTRAL_API_KEY", "m" * 32)
+    assert db().get(AppSetting, "MISTRAL_API_KEY") is None
+
+
+def test_telegram_chat_id_and_bot_token_from_settings(env, client):
+    from cryptography.fernet import Fernet
+    env(TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode())
+    save(client, NOTIFY_PROVIDER="telegram", TELEGRAM_CHAT_ID=" -1001234567 ")
+    client.post("/settings/keys", data={"TELEGRAM_BOT_TOKEN": "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0"}, follow_redirects=False)
+    s = get_settings()
+    assert s.TELEGRAM_CHAT_ID == "-1001234567" and s.notify_configured
+    assert "Telegram chat id" in client.get("/settings").text and "Telegram bot token" in client.get("/settings").text
+    r = client.post("/settings", data={"TELEGRAM_CHAT_ID": "12 34"}, follow_redirects=True)
+    assert "no spaces" in r.text and get_settings().TELEGRAM_CHAT_ID == "-1001234567"

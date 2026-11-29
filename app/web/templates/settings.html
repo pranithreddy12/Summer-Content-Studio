@@ -6,9 +6,29 @@
     <div>
       <span class="eyebrow">Setup</span>
       <h1>Settings</h1>
-      <p class="page-lede">Change how the studio runs without touching the server. Passwords, keys and tokens are not shown here; they stay on the server. Per-platform posting rules (posts per week, time window, gap, auto top-up) are on the <a href="/planner">Planner</a>.</p>
+      <p class="page-lede">Change how the studio runs without touching the server. AI keys can be pasted below; platform passwords and tokens stay on the server. Per-platform posting rules (posts per week, time window, gap, auto top-up) are on the <a href="/planner">Planner</a>.</p>
     </div>
   </header>
+
+  <section class="section">
+    <div class="section-head"><h2>API keys</h2></div>
+    <form method="post" action="/settings/keys" class="card" style="padding:16px;" autocomplete="off">
+      {% for k in secrets %}
+      <div class="form-row" style="margin-bottom:16px;">
+        <label for="{{ k.key }}"><strong>{{ k.label }}</strong></label>
+        <p class="small" style="margin:2px 0 6px;">
+          {% if k.set %}<span class="badge badge-approved">Set</span> ends ...{{ k.tail }} ({{ 'saved here' if k.source == 'studio' else 'from the server' }})
+          {% else %}<span class="badge badge-archived">Not set</span>{% endif %}
+        </p>
+        <input type="password" id="{{ k.key }}" name="{{ k.key }}" placeholder="{{ 'Paste a new key to replace it' if k.set else 'Paste the key' }}" autocomplete="new-password" style="max-width:480px;">
+        <p class="small" style="margin:4px 0 0;">{{ k.help }}
+          {% if k.source == 'studio' %}<button type="submit" formaction="/settings/keys/remove" name="key" value="{{ k.key }}" class="linkbtn" formnovalidate onclick="return confirm('Remove the key saved here?')">Remove the saved key</button>{% endif %}</p>
+      </div>
+      {% endfor %}
+      <p class="small" style="margin:0 0 12px;">Keys are stored encrypted and are never shown again, only the last four characters. Leave a box empty to keep that key as it is.</p>
+      <button type="submit" class="btn btn-primary">Save keys</button>
+    </form>
+  </section>
 
   <form method="post" action="/settings" id="settings-form">
     {% for name, items in groups %}
@@ -22,6 +42,9 @@
           {% elif f.kind == 'int' %}
             <label for="{{ f.key }}"><strong>{{ f.label }}</strong></label>
             <input type="number" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" min="{{ f.min }}" max="{{ f.max }}" style="max-width:140px;">
+          {% elif f.kind == 'text' %}
+            <label for="{{ f.key }}"><strong>{{ f.label }}</strong></label>
+            <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value or '' }}" style="max-width:260px;">
           {% elif f.kind == 'choice' %}
             <label for="{{ f.key }}"><strong>{{ f.label }}</strong></label>
             <select id="{{ f.key }}" name="{{ f.key }}">
