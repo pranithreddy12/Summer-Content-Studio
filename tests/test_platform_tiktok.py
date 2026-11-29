@@ -86,6 +86,7 @@ def test_chunk_plan_floor_rule_and_ranges(tmp_path, monkeypatch):
     mb = tiktok.MB
     assert tiktok._chunk_plan(4 * mb) == (4 * mb, 1)
     assert tiktok._chunk_plan(10 * mb) == (10 * mb, 1)
+    assert tiktok._chunk_plan(7 * mb) == (7 * mb, 1)      # 5-10 MB: chunk_size must not exceed the video
     assert tiktok._chunk_plan(25 * mb) == (10 * mb, 2)   # remainder folds into the final chunk (15 MB)
     assert tiktok._chunk_plan(35 * mb) == (10 * mb, 3)
     assert tiktok._chunk_plan(11 * 1024 * mb) == (64 * mb, 176)   # 11 GB: >1000 x 10 MB, so 64 MB chunks

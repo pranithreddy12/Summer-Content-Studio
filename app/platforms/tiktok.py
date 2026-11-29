@@ -112,7 +112,7 @@ def _chunk_plan(size: int) -> tuple[int, int]:
     count = max(1, size // chunk)
     if count > 1000 or size - chunk * (count - 1) > MAX_FINAL_CHUNK:
         raise PlatformError("media_rejected", "Video is too large for a TikTok upload.", False)
-    return chunk, count
+    return (size, 1) if count == 1 else (chunk, count)  # one chunk: chunk_size must equal video_size (5-10 MB files)
 
 
 def _upload(http, upload_url: str, path: Path, mime: str, chunk: int, count: int) -> None:
