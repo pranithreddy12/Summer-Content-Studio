@@ -38,10 +38,14 @@ def _build_text(title: str, body: str, url: Optional[str]) -> str:
     return text
 
 
+def _chat_ids(settings) -> list[str]:
+    """TELEGRAM_CHAT_ID may hold several ids separated by commas."""
+    return [c.strip() for c in (settings.TELEGRAM_CHAT_ID or "").split(",") if c.strip()]
+
+
 def _send_telegram(http, settings, title: str, body: str, url: Optional[str], buttons=None):
     token = settings.TELEGRAM_BOT_TOKEN.get_secret_value()
     payload = {
-        "chat_id": settings.TELEGRAM_CHAT_ID,
         "text": _build_text(title, body, url),
         "disable_web_page_preview": True,
     }
@@ -50,9 +54,13 @@ def _send_telegram(http, settings, title: str, body: str, url: Optional[str], bu
         if url:
             row.append({"text": "Open", "url": url})
         payload["reply_markup"] = {"inline_keyboard": [row]}
-    resp = http.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload)
-    if resp.status_code >= 300:
-        raise RuntimeError(f"telegram http {resp.status_code}")
+    failed = []
+    for chat in _chat_ids(settings):  # every chat gets it; one bad id must not block the others
+        resp = http.post(f"https://api.telegram.org/bot{token}/sendMessage", json={**payload, "chat_id": chat})
+        if resp.status_code >= 300:
+            failed.append(resp.status_code)
+    if failed:
+        raise RuntimeError(f"telegram http {failed[0]}")
 
 
 def _send_ntfy(http, settings, title: str, body: str, url: Optional[str]):
@@ -178,7 +186,7 @@ def _handle_tap(db: Session, http, settings, token: str, tap: dict) -> int:
 
     message = tap.get("message") or {}
     answer = lambda text: _tg_try(http, token, "answerCallbackQuery", callback_query_id=tap.get("id"), text=text[:190])
-    if str((message.get("chat") or {}).get("id")) != str(settings.TELEGRAM_CHAT_ID):
+    if str((message.get("chat") or {}).get("id")) not in _chat_ids(settings):
         logger.warning("telegram button tap from another chat ignored")
         answer("Not allowed.")
         return 0

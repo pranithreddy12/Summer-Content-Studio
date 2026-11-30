@@ -47,6 +47,25 @@ def _cred(provider):
         os.environ["PUSHOVER_USER_KEY"] = "TEST-SECRET-USERKEY"
 
 
+def test_telegram_sends_to_every_chat_id_and_one_failure_does_not_block_the_rest(app):
+    import json as _json
+
+    from types import SimpleNamespace
+
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        chat = _json.loads(request.read())["chat_id"]
+        sent.append(chat)
+        return httpx.Response(400 if chat == "1" else 200, json={"ok": True})
+
+    s = SimpleNamespace(TELEGRAM_CHAT_ID="1, 8296341945", TELEGRAM_BOT_TOKEN=SimpleNamespace(get_secret_value=lambda: "T"))
+    assert notifications._chat_ids(s) == ["1", "8296341945"]
+    with pytest.raises(RuntimeError):
+        notifications._send_telegram(httpx.Client(transport=httpx.MockTransport(handler)), s, "t", "b", None)
+    assert sent == ["1", "8296341945"]  # the second chat was still sent to
+
+
 @pytest.mark.parametrize("provider", ["telegram", "ntfy", "pushover"], indirect=True)
 def test_provider_request_shapes(app, provider):
     _cred(provider)
