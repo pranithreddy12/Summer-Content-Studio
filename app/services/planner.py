@@ -285,17 +285,23 @@ def approve_stale_drafts(db: Session, now: datetime, limit: int = 20) -> int:
     return sum(_approve_now(db, p, settings, f"no answer in {hours} h") for p in rows if settings.platform_enabled(p.platform))
 
 
-def _nothing_for_today(db: Session, rule, now: datetime) -> bool:
-    """True when this platform has no post planned for today (rule tz) AND no unplanned draft/approved post waiting.
-    A waiting draft counts: it will get a slot when approved, so a second one would only pile up."""
-    today = now.astimezone(ZoneInfo(rule.timezone)).date()
-    if _occupied_per_day(db, rule, [today])[today]:
-        return False
-    waiting = db.execute(select(ContentPost.id).where(
+def covering_today(db: Session, rule, now: datetime) -> list[ContentPost]:
+    """The posts that already cover today for this platform: planned/published today (rule tz), plus unplanned
+    approved posts and drafts made today (they get a slot when approved, so a second draft would only pile up)."""
+    tz = ZoneInfo(rule.timezone)
+    today = now.astimezone(tz).date()
+    midnight = datetime.combine(today, time.min, tzinfo=tz)  # a draft left over from an earlier day does not count
+    rows = db.execute(select(ContentPost).where(
         ContentPost.model_profile_id == rule.model_profile_id, ContentPost.platform == rule.platform,
-        ContentPost.status.in_([PostStatus.draft.value, PostStatus.approved.value]),
-        ContentPost.planned_publish_at.is_(None)).limit(1)).first()
-    return waiting is None
+        (ContentPost.status.in_(OCCUPIED_STATUSES) & ContentPost.planned_publish_at.isnot(None))
+        | (ContentPost.planned_publish_at.is_(None) & (
+            (ContentPost.status == PostStatus.approved.value)
+            | ((ContentPost.status == PostStatus.draft.value) & (ContentPost.created_at >= midnight)))))).scalars().all()
+    return [p for p in rows if p.planned_publish_at is None or p.planned_publish_at.astimezone(tz).date() == today]
+
+
+def _nothing_for_today(db: Session, rule, now: datetime) -> bool:
+    return not covering_today(db, rule, now)
 
 
 def _write_draft(db: Session, rule, client, settings, into: list) -> bool:

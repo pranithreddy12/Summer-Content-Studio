@@ -116,6 +116,36 @@ def plan_week(profile_id: int, platform: str, seed) -> None:
             day = day + timedelta(days=1)
 
 
+@cli.command()
+@click.option("--profile", "profile_id", default=1, type=int, show_default=True)
+@click.option("--write", is_flag=True, help="Really write the drafts (default: only explain what is blocking)")
+def daily_check(profile_id: int, write: bool) -> None:
+    """Per platform: does today need a draft? Prints the posts already covering today; --write makes the drafts."""
+    from sqlalchemy import select as _select
+    from zoneinfo import ZoneInfo
+
+    from app.api.dependencies import get_claude_client
+    from app.db import utcnow
+    from app.models import PostingRule
+    from app.services.planner import covering_today, plan_week as _plan_week
+
+    now = utcnow()
+    settings = get_settings()
+    click.echo(f"mode={settings.PUBLISHING_MODE} cap/day={settings.PLANNER_MAX_TOPUP_PER_DAY} "
+               f"media={settings.AUTO_DRAFT_MEDIA} reuse_used={settings.AUTO_DRAFT_INCLUDE_USED}")
+    with session_scope() as db:
+        rules = db.execute(_select(PostingRule).where(PostingRule.model_profile_id == profile_id,
+                                                      PostingRule.is_active == True)).scalars().all()  # noqa: E712
+        for rule in sorted(rules, key=lambda r: r.platform != "instagram"):
+            covering = covering_today(db, rule, now)
+            line = ", ".join(f"#{p.id} {p.status}" for p in covering) or "nothing"
+            click.echo(f"[{rule.platform}] enabled={settings.platform_enabled(rule.platform)} covered by: {line}")
+            if write:
+                res = _plan_week(db, rule, now, start_day=now.astimezone(ZoneInfo(rule.timezone)).date(),
+                                 client=get_claude_client())
+                click.echo(f"  drafts written: {[p.id for p in res.topup_drafts]}")
+
+
 def worker_lock(settings):
     """Non-blocking exclusive lock on `<database file>.worker.lock` -> open file, or None if another
     worker holds it."""

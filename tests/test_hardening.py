@@ -177,6 +177,13 @@ def test_tomorrow_check_is_per_platform_and_counts_waiting_drafts(app, client, f
     from app.services import planner
     assert planner._nothing_for_today(db(), db().get(PostingRule, rules["instagram"].id), now) is False
     assert planner._nothing_for_today(db(), db().get(PostingRule, rules["tiktok"].id), now) is True  # TikTok judged on its own
+    from datetime import timedelta
+    from app.models import ContentPost
+    d2 = db()
+    for p in d2.query(ContentPost).all():
+        p.created_at = now - timedelta(days=3)  # an old unapproved draft no longer blocks today's draft
+    d2.commit()
+    assert planner._nothing_for_today(db(), db().get(PostingRule, rules["instagram"].id), now) is True
 
 
 def test_planning_fanvue_copies_existing_instagram_posts_once(app, client):
