@@ -9,7 +9,7 @@ import uuid
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import platforms
@@ -100,6 +100,19 @@ def _fanvue_twin(db: Session, post: ContentPost) -> ContentPost:
     db.add(twin)
     db.commit()
     return get_post(db, twin.id)
+
+
+def backfill_fanvue_copies(db: Session, profile_id: int, limit: int = 20) -> list[ContentPost]:
+    """Fanvue drafts for upcoming Instagram posts (draft/approved/scheduled) that have no Fanvue copy yet.
+    Idempotent: a post with a copy is skipped. ponytail: 20 per run, the rest follow on the next run."""
+    has_copy = select(ContentPost.group_key).where(
+        ContentPost.platform == "fanvue", ContentPost.status != "archived", ContentPost.group_key.isnot(None))
+    rows = db.execute(select(ContentPost).where(
+        ContentPost.model_profile_id == profile_id, ContentPost.platform == "instagram",
+        ContentPost.status.in_(["draft", "approved", "scheduled"]),
+        or_(ContentPost.group_key.is_(None), ContentPost.group_key.not_in(has_copy)),
+    ).order_by(ContentPost.created_at).limit(limit)).scalars().all()
+    return [_fanvue_twin(db, p) for p in rows]
 
 
 def copy_to_fanvue(db: Session, post_id: int) -> ContentPost:

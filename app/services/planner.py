@@ -338,6 +338,18 @@ def plan_week(db: Session, rule, now: datetime, rng: random.Random | None = None
         rule.window_start, rule.window_end, rule.min_gap_minutes, rule.timezone,
     )
 
+    if rule.platform == "fanvue" and settings.platform_enabled("fanvue"):  # Instagram posts without a Fanvue copy get one
+        from app.services.random_draft import _notify_new_drafts, backfill_fanvue_copies
+
+        try:
+            copies = backfill_fanvue_copies(db, rule.model_profile_id)
+            if copies and settings.NOTIFY_NEW_DRAFTS:
+                _notify_new_drafts(db, [p for p in copies if not settings.auto_approve(p.platform)])
+            _auto_approve(db, copies, settings)
+        except Exception as e:  # best-effort, never blocks the plan
+            db.rollback()
+            logger.warning("fanvue copies failed: %s", e)
+
     if start_day is None:
         # default: tomorrow in the rule tz (today counts only for slots after now+lead)
         start_day = (now.astimezone(tz) + timedelta(days=1)).date()

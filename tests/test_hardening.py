@@ -179,6 +179,26 @@ def test_tomorrow_check_is_per_platform_and_counts_waiting_drafts(app, client, f
     assert planner._nothing_for_today(db(), db().get(PostingRule, rules["tiktok"].id), now) is True  # TikTok judged on its own
 
 
+def test_planning_fanvue_copies_existing_instagram_posts_once(app, client):
+    from datetime import datetime, timezone
+    from app.models import ContentPost, PostingRule
+    from app.services.planner import plan_week
+
+    d = db()
+    rule = PostingRule(model_profile_id=1, platform="fanvue", posts_per_week=7, min_per_day=1, max_per_day=1,
+                       window_start="08:00", window_end="21:00", min_gap_minutes=30, timezone="Europe/London", is_active=True)
+    d.add(rule)
+    d.commit()
+    ig = client.post("/api/v1/posts", json={"profile_id": 1, "platform": "instagram", "content_type": "feed_post",
+                                            "campaign": "lifestyle", "caption": "hello fanvue"}).json()["id"]
+    now = datetime(2026, 11, 2, 6, 0, tzinfo=timezone.utc)
+    plan_week(db(), db().get(PostingRule, rule.id), now)
+    plan_week(db(), db().get(PostingRule, rule.id), now)  # second run: no second copy
+    fv = db().query(ContentPost).filter(ContentPost.platform == "fanvue").all()
+    assert len(fv) == 1 and fv[0].caption == "hello fanvue" and fv[0].status == "draft"
+    assert fv[0].group_key == db().get(ContentPost, ig).group_key
+
+
 def test_approved_after_its_planned_time_moves_to_the_next_day(app, client):
     from datetime import datetime, timedelta, timezone
     from app.models import ContentPost
