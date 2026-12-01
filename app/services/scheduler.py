@@ -357,7 +357,7 @@ def planner_tick(db, now: datetime, state: dict, drafts: dict | None = None) -> 
             continue
         state[str(rule.id)] = today  # mark first: a failing plan must not retry every minute
         try:
-            res = plan_week(db, rule, now, start_day=local.date(), client=get_claude_client() if rule.auto_topup else None)
+            res = plan_week(db, rule, now, start_day=local.date(), client=get_claude_client())
             if drafts is not None:  # shown on the Planner page: "last run, drafts written"
                 drafts[str(rule.id)] = f"{today}:{len(res.topup_drafts)}"
             out["planned"] += 1

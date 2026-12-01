@@ -427,8 +427,8 @@ def plan_week(db: Session, rule, now: datetime, rng: random.Random | None = None
             remaining_cap -= 1
 
     # ---- Daily check, per platform: nothing planned for today and no draft waiting -> one draft
-    if rule.auto_topup and client is not None and settings.PLANNER_MAX_TOPUP_PER_DAY > 0 and not result.topup_drafts \
-            and _nothing_for_today(db, rule, now):
+    if client is not None and settings.PLANNER_MAX_TOPUP_PER_DAY > 0 and not result.topup_drafts \
+            and _nothing_for_today(db, rule, now):  # no per-rule switch: every active platform gets its daily draft
         _write_draft(db, rule, client, settings, result.topup_drafts)
 
     _auto_approve(db, result.topup_drafts, settings)
