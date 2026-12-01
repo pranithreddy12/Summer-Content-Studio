@@ -263,6 +263,7 @@ def approve_post(db: Session, post_id: int) -> ContentPost:
     # If approved and has planned_publish_at, becomes scheduled
     if new_status == "approved" and post.planned_publish_at:
         new_status = "scheduled"
+        _roll_past_time(db, post)
 
     post.status = new_status
     if new_status in ("approved", "scheduled"):
@@ -274,6 +275,21 @@ def approve_post(db: Session, post_id: int) -> ContentPost:
     if post.status == PostStatus.approved.value and get_settings().AUTO_SCHEDULE_ON_APPROVE:
         _schedule_now(db, post)
     return post
+
+
+def _roll_past_time(db: Session, post: ContentPost) -> None:
+    """Approved after its planned time: same time of day, next day (again, until it is in the future)."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.services.publishing import get_rule
+
+    cutoff = utcnow() + timedelta(minutes=get_settings().PLANNER_LEAD_MINUTES)
+    tz = ZoneInfo(get_rule(db, post.model_profile_id, post.platform).timezone)
+    local = post.planned_publish_at.astimezone(tz)
+    while local.astimezone(timezone.utc) <= cutoff:
+        local += timedelta(days=1)  # wall-clock arithmetic: the time of day survives a clock change
+    post.planned_publish_at = local.astimezone(timezone.utc)
 
 
 def _schedule_now(db: Session, post: ContentPost) -> None:
@@ -290,7 +306,10 @@ def _schedule_now(db: Session, post: ContentPost) -> None:
     if rule is None:
         return
     try:
-        plan_week(db, rule, utcnow())  # no AI client: it only places approved posts, never makes drafts
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(ZoneInfo(rule.timezone)).date()  # today's remaining slots first, else the next day
+        plan_week(db, rule, utcnow(), start_day=today)  # no AI client: it only places approved posts, never makes drafts
         db.refresh(post)
     except Exception:
         db.rollback()

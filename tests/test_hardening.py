@@ -175,8 +175,25 @@ def test_tomorrow_check_is_per_platform_and_counts_waiting_drafts(app, client, f
     client.post("/api/v1/posts", json={"profile_id": 1, "platform": "instagram", "content_type": "feed_post",
                                        "campaign": "lifestyle", "caption": "waiting draft"})  # Instagram already has one waiting
     from app.services import planner
-    assert planner._nothing_for_tomorrow(db(), db().get(PostingRule, rules["instagram"].id), now) is False
-    assert planner._nothing_for_tomorrow(db(), db().get(PostingRule, rules["tiktok"].id), now) is True  # TikTok judged on its own
+    assert planner._nothing_for_today(db(), db().get(PostingRule, rules["instagram"].id), now) is False
+    assert planner._nothing_for_today(db(), db().get(PostingRule, rules["tiktok"].id), now) is True  # TikTok judged on its own
+
+
+def test_approved_after_its_planned_time_moves_to_the_next_day(app, client):
+    from datetime import datetime, timedelta, timezone
+    from app.models import ContentPost
+    from app.services.posts import approve_post
+
+    pid = client.post("/api/v1/posts", json={"profile_id": 1, "platform": "instagram", "content_type": "feed_post",
+                                             "campaign": "lifestyle", "caption": "late"}).json()["id"]
+    d = db()
+    planned = (datetime.now(timezone.utc) - timedelta(hours=5)).replace(second=0, microsecond=0)
+    d.get(ContentPost, pid).planned_publish_at = planned
+    d.commit()
+    post = approve_post(db(), pid)
+    got = post.planned_publish_at.astimezone(timezone.utc)
+    assert post.status == "scheduled" and got > datetime.now(timezone.utc)
+    assert got - planned == timedelta(days=1)  # same time of day, one day later
 
 
 # ---- no secret anywhere: responses, logs, database, push bodies -------------------

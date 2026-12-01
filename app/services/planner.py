@@ -285,11 +285,11 @@ def approve_stale_drafts(db: Session, now: datetime, limit: int = 20) -> int:
     return sum(_approve_now(db, p, settings, f"no answer in {hours} h") for p in rows if settings.platform_enabled(p.platform))
 
 
-def _nothing_for_tomorrow(db: Session, rule, now: datetime) -> bool:
-    """True when this platform has no post planned for tomorrow (rule tz) AND no unplanned draft/approved post waiting.
+def _nothing_for_today(db: Session, rule, now: datetime) -> bool:
+    """True when this platform has no post planned for today (rule tz) AND no unplanned draft/approved post waiting.
     A waiting draft counts: it will get a slot when approved, so a second one would only pile up."""
-    tomorrow = (now.astimezone(ZoneInfo(rule.timezone)) + timedelta(days=1)).date()
-    if _occupied_per_day(db, rule, [tomorrow])[tomorrow]:
+    today = now.astimezone(ZoneInfo(rule.timezone)).date()
+    if _occupied_per_day(db, rule, [today])[today]:
         return False
     waiting = db.execute(select(ContentPost.id).where(
         ContentPost.model_profile_id == rule.model_profile_id, ContentPost.platform == rule.platform,
@@ -414,9 +414,9 @@ def plan_week(db: Session, rule, now: datetime, rng: random.Random | None = None
                 break
             remaining_cap -= 1
 
-    # ---- Tomorrow check, per platform: nothing planned for tomorrow and no draft waiting -> one draft
+    # ---- Daily check, per platform: nothing planned for today and no draft waiting -> one draft
     if rule.auto_topup and client is not None and settings.PLANNER_MAX_TOPUP_PER_DAY > 0 and not result.topup_drafts \
-            and _nothing_for_tomorrow(db, rule, now):
+            and _nothing_for_today(db, rule, now):
         _write_draft(db, rule, client, settings, result.topup_drafts)
 
     _auto_approve(db, result.topup_drafts, settings)
