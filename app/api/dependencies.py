@@ -18,7 +18,9 @@ def get_claude_client() -> LLMClient:
     Tests override this via app.dependency_overrides[get_claude_client].
     """
     s = get_settings()
-    key = (s.LLM_PROVIDER, s.CLAUDE_MODEL, s.CLAUDE_EFFORT, s.MISTRAL_MODEL)
+    key = (s.LLM_PROVIDER, s.CLAUDE_MODEL, s.CLAUDE_EFFORT, s.MISTRAL_MODEL,
+           # the API keys too: a key replaced on the Settings page must rebuild the client without a restart
+           *(k.get_secret_value() if k else "" for k in (s.ANTHROPIC_API_KEY, s.MISTRAL_API_KEY)))
     if _llm["key"] != key or _llm["client"] is None:
         _llm.update(key=key, client=LLMClient(s))
     return _llm["client"]

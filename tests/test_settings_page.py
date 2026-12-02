@@ -300,6 +300,13 @@ def test_api_key_saved_encrypted_used_and_never_shown(env, client):
     stored = db().get(AppSetting, "ANTHROPIC_API_KEY").value
     assert new not in stored                                                            # encrypted at rest
     assert all(new not in (c.old + c.new) for c in app_settings.changes(db()))          # and not in the history
+    from app.api.dependencies import get_claude_client
+    first = get_claude_client()
+    newer = new[:-4] + "5AAA"                                                           # replacing a saved key from the page
+    client.post("/settings/keys", data={"ANTHROPIC_API_KEY": newer}, follow_redirects=False)
+    assert get_settings().ANTHROPIC_API_KEY.get_secret_value() == newer
+    assert get_claude_client() is not first                                             # rebuilt without a restart
+    new = newer
     client.post("/settings/reset", follow_redirects=False)                              # 'Reset everything' keeps keys
     assert get_settings().ANTHROPIC_API_KEY.get_secret_value() == new
     client.post("/settings/keys/remove", data={"key": "ANTHROPIC_API_KEY"}, follow_redirects=False)
